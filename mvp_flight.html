@@ -1,0 +1,196 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>SkyTrack MVP | Real-Time Flight Tracking</title>
+    
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600&display=swap" rel="stylesheet">
+    
+    <style>
+        :root {
+            --primary: #2563eb;
+            --bg: #0f172a;
+            --card-bg: rgba(30, 41, 59, 0.8);
+            --text: #f8fafc;
+        }
+
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: var(--bg);
+            color: var(--text);
+            overflow: hidden;
+        }
+
+        /* Map Styling */
+        #map {
+            height: 100vh;
+            width: 100vw;
+            z-index: 1;
+        }
+
+        /* UI Overlays */
+        .overlay {
+            position: absolute;
+            z-index: 1000;
+            pointer-events: none;
+            width: 100%;
+            height: 100%;
+            display: flex;
+            flex-direction: column;
+            padding: 20px;
+        }
+
+        .search-container {
+            pointer-events: auto;
+            align-self: center;
+            background: var(--card-bg);
+            backdrop-filter: blur(12px);
+            padding: 15px 25px;
+            border-radius: 50px;
+            border: 1px solid rgba(255,255,255,0.1);
+            display: flex;
+            gap: 10px;
+            box-shadow: 0 10px 25px rgba(0,0,0,0.3);
+        }
+
+        input {
+            background: transparent;
+            border: none;
+            color: white;
+            font-size: 1rem;
+            outline: none;
+            width: 200px;
+        }
+
+        button {
+            background: var(--primary);
+            color: white;
+            border: none;
+            padding: 8px 20px;
+            border-radius: 25px;
+            cursor: pointer;
+            font-weight: 600;
+            transition: opacity 0.2s;
+        }
+
+        button:hover { opacity: 0.9; }
+
+        .info-card {
+            pointer-events: auto;
+            margin-top: auto;
+            width: 300px;
+            background: var(--card-bg);
+            backdrop-filter: blur(12px);
+            border-radius: 20px;
+            padding: 20px;
+            border: 1px solid rgba(255,255,255,0.1);
+            display: none; /* Hidden until search */
+        }
+
+        .info-header { font-size: 0.8rem; color: #94a3b8; text-transform: uppercase; margin-bottom: 5px; }
+        .info-value { font-size: 1.2rem; font-weight: 600; margin-bottom: 15px; }
+        
+        .status-tag {
+            display: inline-block;
+            padding: 4px 12px;
+            border-radius: 12px;
+            font-size: 0.75rem;
+            background: #16a34a;
+            margin-bottom: 15px;
+        }
+    </style>
+</head>
+<body>
+
+    <div class="overlay">
+        <div class="search-container">
+            <input type="text" id="flightInput" placeholder="Enter Flight Callsign (e.g. DAL123)">
+            <button onclick="trackFlight()">Track Now</button>
+        </div>
+
+        <div class="info-card" id="infoCard">
+            <div class="status-tag">Live Tracking</div>
+            <div class="info-header">Callsign</div>
+            <div id="res-callsign" class="info-value">-</div>
+            
+            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
+                <div>
+                    <div class="info-header">Altitude</div>
+                    <div id="res-alt" class="info-value">-</div>
+                </div>
+                <div>
+                    <div class="info-header">Velocity</div>
+                    <div id="res-spd" class="info-value">-</div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div id="map"></div>
+
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <script>
+        // Initialize Map
+        const map = L.map('map', {
+            zoomControl: false 
+        }).setView([20, 0], 2);
+
+        // Dark-themed tiles
+        L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
+            attribution: '&copy; OpenStreetMap'
+        }).addTo(map);
+
+        let flightMarker;
+
+        async function trackFlight() {
+            const callsign = document.getElementById('flightInput').value.trim().toUpperCase();
+            if (!callsign) return alert("Please enter a callsign");
+
+            try {
+                // Fetching from OpenSky Network (Public API)
+                // Note: OpenSky uses callsigns. They must be exact matches.
+                const response = await fetch('https://opensky-network.org/api/states/all');
+                const data = await response.json();
+                
+                // Find the specific flight in the state vectors
+                const flight = data.states.find(s => s[1].trim() === callsign);
+
+                if (flight) {
+                    updateUI(flight);
+                } else {
+                    alert("Flight not found in live data. Try a major airline callsign like 'UAL' or 'DLH'.");
+                }
+            } catch (error) {
+                console.error("Error fetching flight data:", error);
+                alert("API Limit reached or service unavailable.");
+            }
+        }
+
+        function updateUI(flightData) {
+            // flightData structure: [icao24, callsign, origin_country, time_position, last_contact, longitude, latitude, baro_altitude...]
+            const lat = flightData[6];
+            const lon = flightData[5];
+            const alt = flightData[7] ? Math.round(flightData[7]) + 'm' : 'N/A';
+            const speed = flightData[9] ? Math.round(flightData[9] * 3.6) + ' km/h' : 'N/A';
+
+            // Update Map
+            if (flightMarker) {
+                flightMarker.setLatLng([lat, lon]);
+            } else {
+                flightMarker = L.marker([lat, lon]).addTo(map);
+            }
+            map.flyTo([lat, lon], 6);
+
+            // Update Info Card
+            document.getElementById('infoCard').style.display = 'block';
+            document.getElementById('res-callsign').innerText = flightData[1];
+            document.getElementById('res-alt').innerText = alt;
+            document.getElementById('res-spd').innerText = speed;
+        }
+    </script>
+</body>
+</html>
